@@ -91,23 +91,13 @@ const navigationConfig: Record<UserRole, { main: NavItem[]; secondary?: NavItem[
   },
 };
 
-const userConfig: Record<UserRole, { name: string; email: string; avatar: string }> = {
-  patient: {
-    name: "Ahmed Bendjama",
-    email: "ahmed.bendjama@example.com",
-    avatar: "https://api.dicebear.com/7.x/avataaars/svg?seed=Ahmed",
-  },
-  doctor: {
-    name: "Dr. Amina Benali",
-    email: "dr.amina.benali@example.com",
-    avatar: "https://api.dicebear.com/7.x/avataaars/svg?seed=Amina",
-  },
-  admin: {
-    name: "System Administrator",
-    email: "admin@docbook.dz",
-    avatar: "https://api.dicebear.com/7.x/avataaars/svg?seed=Admin",
-  },
-};
+interface StoredUser {
+  id: string;
+  email: string;
+  phone: string;
+  name?: string;
+  avatar?: string;
+}
 
 interface AppSidebarProps {
   role: UserRole;
@@ -116,8 +106,9 @@ interface AppSidebarProps {
 export function AppSidebar({ role }: AppSidebarProps) {
   const pathname = usePathname();
   const nav = navigationConfig[role];
-  const user = userConfig[role];
   const [unreadCount, setUnreadCount] = useState(0);
+  const [userEmail, setUserEmail] = useState<string>("");
+  const [userName, setUserName] = useState<string>("");
 
   const isActive = (href: string) => {
     if (href === `/${role}`) {
@@ -125,6 +116,20 @@ export function AppSidebar({ role }: AppSidebarProps) {
     }
     return pathname.startsWith(href);
   };
+
+  useEffect(() => {
+    // Fetch user email from localStorage
+    const userStr = localStorage.getItem("user");
+    if (userStr) {
+      try {
+        const user: StoredUser = JSON.parse(userStr);
+        setUserEmail(user.email);
+        setUserName(user.name || user.email.split("@")[0]);
+      } catch {
+        // Invalid JSON in localStorage
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const fetchUnreadCount = async () => {
@@ -138,12 +143,10 @@ export function AppSidebar({ role }: AppSidebarProps) {
 
     fetchUnreadCount();
 
-    // Poll every 30 seconds
     const interval = setInterval(fetchUnreadCount, 30000);
     return () => clearInterval(interval);
   }, []);
 
-  // Merge live unread count into secondary nav items
   const secondaryNav = nav.secondary?.map((item) => {
     if (item.title === "Notifications") {
       return { ...item, badge: unreadCount > 0 ? unreadCount : undefined };
@@ -248,18 +251,19 @@ export function AppSidebar({ role }: AppSidebarProps) {
                   className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
                 >
                   <Avatar className="h-8 w-8 rounded-lg">
-                    <AvatarImage src={user.avatar} alt={user.name} />
+                    <AvatarImage src={undefined} alt={userName} />
                     <AvatarFallback className="rounded-lg">
-                      {user.name
+                      {userName
                         .split(" ")
                         .map((n) => n[0])
-                        .join("")}
+                        .join("")
+                        .toUpperCase()}
                     </AvatarFallback>
                   </Avatar>
                   <div className="grid flex-1 text-left text-sm leading-tight">
-                    <span className="truncate font-semibold">{user.name}</span>
+                    <span className="truncate font-semibold">{userName}</span>
                     <span className="truncate text-xs text-muted-foreground">
-                      {user.email}
+                      {userEmail}
                     </span>
                   </div>
                   <ChevronUp className="ml-auto h-4 w-4" />

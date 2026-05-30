@@ -1,0 +1,175 @@
+[1mdiff --git a/app/(dashboard)/patient/doctors/[id]/page.tsx b/app/(dashboard)/patient/doctors/[id]/page.tsx[m
+[1mindex 465f999..cbbd4e0 100644[m
+[1m--- a/app/(dashboard)/patient/doctors/[id]/page.tsx[m
+[1m+++ b/app/(dashboard)/patient/doctors/[id]/page.tsx[m
+[36m@@ -1,18 +1,10 @@[m
+ "use client";[m
+ [m
+[31m-import { useState, use } from "react";[m
+[32m+[m[32mimport { useState, use, useEffect } from "react";[m
+ import { useRouter, useSearchParams } from "next/navigation";[m
+ import {[m
+[31m-  Star,[m
+[31m-  MapPin,[m
+[31m-  Clock,[m
+[31m-  BadgeCheck,[m
+[31m-  Globe,[m
+[31m-  Phone,[m
+[31m-  Mail,[m
+[31m-  Calendar,[m
+[31m-  ArrowLeft,[m
+[31m-  Loader2,[m
+[32m+[m[32m  Star, MapPin, Clock, BadgeCheck, Globe, Phone, Mail,[m
+[32m+[m[32m  Calendar, ArrowLeft, Loader2, AlertCircle,[m
+ } from "lucide-react";[m
+ import { Header } from "@/components/dashboard/header";[m
+ import { TimeSlotPicker } from "@/components/appointments/time-slot-picker";[m
+[36m@@ -27,23 +19,92 @@[m [mimport { Label } from "@/components/ui/label";[m
+ import { Separator } from "@/components/ui/separator";[m
+ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";[m
+ import {[m
+[31m-  Dialog,[m
+[31m-  DialogContent,[m
+[31m-  DialogDescription,[m
+[31m-  DialogFooter,[m
+[31m-  DialogHeader,[m
+[31m-  DialogTitle,[m
+[32m+[m[32m  Dialog, DialogContent, DialogDescription,[m
+[32m+[m[32m  DialogFooter, DialogHeader, DialogTitle,[m
+ } from "@/components/ui/dialog";[m
+[31m-import {[m
+[31m-  getDoctorById,[m
+[31m-  getReviewsByDoctor,[m
+[31m-  formatCurrency,[m
+[31m-  formatTime,[m
+[31m-  doctors,[m
+[31m-} from "@/lib/mock-data";[m
+[32m+[m[32mimport { apiClient } from "@/lib/api-client";[m
+ import Link from "next/link";[m
+ import { format } from "date-fns";[m
+ [m
+[32m+[m[32m// ── Types ─────────────────────────────────────────────────────────────────────[m
+[32m+[m
+[32m+[m[32minterface WorkingHour {[m
+[32m+[m[32m  dayOfWeek: number;[m
+[32m+[m[32m  startTime: string;[m
+[32m+[m[32m  endTime: string;[m
+[32m+[m[32m  slotDurationMins: number;[m
+[32m+[m[32m  isActive: boolean;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32minterface DoctorClinic {[m
+[32m+[m[32m  clinicId: string;[m
+[32m+[m[32m  consultationFee: number;[m
+[32m+[m[32m  name: string | null;[m
+[32m+[m[32m  address: string | null;[m
+[32m+[m[32m  phone: string | null;[m
+[32m+[m[32m  mapUrl: string | null;[m
+[32m+[m[32m  email: string | null;[m
+[32m+[m[32m  workingHours: Record<string, unknown> | null;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32minterface DoctorReview {[m
+[32m+[m[32m  id: string;[m
+[32m+[m[32m  patientId: string;[m
+[32m+[m[32m  doctorId: string;[m
+[32m+[m[32m  rating: number;[m
+[32m+[m[32m  text: string | null;[m
+[32m+[m[32m  isVerified: boolean;[m
+[32m+[m[32m  createdAt: string;[m
+[32m+[m[32m  // patient info if your API returns it[m
+[32m+[m[32m  patient?: {[m
+[32m+[m[32m    userId: string;[m
+[32m+[m[32m    name: string;[m
+[32m+[m[32m    avatarUrl: string | null;[m
+[32m+[m[32m  };[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32minterface DoctorFullProfile {[m
+[32m+[m[32m  userId: string;[m
+[32m+[m[32m  name: string;[m
+[32m+[m[32m  specialization: string;[m
+[32m+[m[32m  wilaya: string | null;[m
+[32m+[m[32m  experienceYears: number;[m
+[32m+[m[32m  bio: string | null;[m
+[32m+[m[32m  avatarUrl: string | null;[m
+[32m+[m[32m  licenseNumber: string | null;[m
+[32m+[m[32m  education: string | null;[m
+[32m+[m[32m  languages: string[] | null;[m
+[32m+[m[32m  ratingAverage: number;[m
+[32m+[m[32m  totalReviews: number;[m
+[32m+[m[32m  bookingNoticeHours: number;[m
+[32m+[m[32m  cancellationWindowHrs: number;[m
+[32m+[m[32m  email: string | null;[m
+[32m+[m[32m  phone: string | null;[m
+[32m+[m[32m  workingHours: WorkingHour[];[m
+[32m+[m[32m  clinics: DoctorClinic[];[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m// ── Helpers ───────────────────────────────────────────────────────────────────[m
+[32m+[m
+[32m+[m[32mconst DAY_NAMES = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];[m
+[32m+[m
+[32m+[m[32mfunction formatTime(time: string): string {[m
+[32m+[m[32m  const [h, m] = time.split(":").map(Number);[m
+[32m+[m[32m  const period = h >= 12 ? "PM" : "AM";[m
+[32m+[m[32m  const hour   = h % 12 || 12;[m
+[32m+[m[32m  return `${hour}:${String(m).padStart(2, "0")} ${period}`;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mfunction formatCurrency(amount: number): string {[m
+[32m+[m[32m  return new Intl.NumberFormat("fr-DZ", {[m
+[32m+[m[32m    style: "currency",[m
+[32m+[m[32m    currency: "DZD",[m
+[32m+[m[32m    maximumFractionDigits: 0,[m
+[32m+[m[32m  }).format(amount);[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m// ── Page ──────────────────────────────────────────────────────────────────────[m
+[32m+[m
+ export default function DoctorProfilePage({[m
+   params,[m
+ }: {[m
+[36m@@ -54,33 +115,105 @@[m [mexport default function DoctorProfilePage({[m
+   const searchParams = useSearchParams();[m
+   const showBooking = searchParams.get("book") === "true";[m
+ [m
+[31m-  const [activeTab, setActiveTab] = useState(showBooking ? "book" : "about");[m
+[31m-  const [selectedDate, setSelectedDate] = useState<Date | undefined>();[m
+[31m-  const [selectedTime, setSelectedTime] = useState<string | undefined>();[m
+[31m-  const [reason, setReason] = useState("");[m
+[31m-  const [isBooking, setIsBooking] = useState(false);[m
+[32m+[m[32m  const [doctor, setDoctor]       = useState<DoctorFullProfile | null>(null);[m
+[32m+[m[32m  const [reviews, setReviews]     = useState<DoctorReview[]>([]);[m
+[32m+[m[32m  const [isLoading, setIsLoading] = useState(true);[m
+[32m+[m[32m  const [error, setError]         = useState("");[m
+[32m+[m
+[32m+[m[32m  const [activeTab, setActiveTab]           = useState(showBooking ? "book" : "about");[m
+[32m+[m[32m  const [selectedDate, setSelectedDate]     = useState<Date | undefined>();[m
+[32m+[m[32m  const [selectedTime, setSelectedTime]     = useState<string | undefined>();[m
+[32m+[m[32m  const [reason, setReason]                 = useState("");[m
+[32m+[m[32m  const [isBooking, setIsBooking]           = useState(false);[m
+   const [showConfirmDialog, setShowConfirmDialog] = useState(false);[m
+   const [bookingSuccess, setBookingSuccess] = useState(false);[m
+ [m
+[31m-  const doctor = getDoctorById(id);[m
+[31m-  const reviews = doctor ? getReviewsByDoctor(doctor.id) : [];[m
+[32m+[m[32m  // ── Fetch doctor + reviews ──────────────────────────────────────────────────[m
+[32m+[m
+[32m+[m[32m  useEffect(() => {[m
+[32m+[m[32m    const fetchAll = async () => {[m
+[32m+[m[32m      setIsLoading(true);[m
+[32m+[m[32m      setError("");[m
+[32m+[m[32m      try {[m
+[32m+[m[32m        const [doctorData, reviewsData] = await Promise.all([[m
+[32m+[m[32m          apiClient<DoctorFullProfile>(`/doctors/${id}`),[m
+[32m+[m[32m          apiClient<DoctorReview[]>(`/doctors/${id}/reviews`),[m
+[32m+[m[32m        ]);[m
+[32m+[m[32m        setDoctor(doctorData);[m
+[32m+[m[32m        setReviews(reviewsData);[m
+[32m+[m[32m      } catch (err) {[m
+[32m+[m[32m        setError(err instanceof Error ? err.message : "Failed to load doctor");[m
+[32m+[m[32m      } finally {[m
+[32m+[m[32m        setIsLoading(false);[m
+[32m+[m[32m      }[m
+[32m+[m[32m

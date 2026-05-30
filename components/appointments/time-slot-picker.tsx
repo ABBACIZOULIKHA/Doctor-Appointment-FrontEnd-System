@@ -1,22 +1,53 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useEffect } from "react";
 import { Calendar } from "@/components/ui/calendar";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { type Doctor, formatTime } from "@/lib/mock-data";
-import { Clock, CalendarDays } from "lucide-react";
-import { format, addDays, isSameDay, isAfter, isBefore, startOfDay } from "date-fns";
+import { Clock, CalendarDays, Loader2 } from "lucide-react";
+import { format, addDays, isBefore, isSameDay, isAfter, startOfDay } from "date-fns";
+import { apiClient } from "@/lib/api-client";
+
+// ── Types ─────────────────────────────────────────────────────────────────────
+
+interface WorkingHour {
+  dayOfWeek: number;
+  startTime: string;
+  endTime: string;
+  slotDurationMins: number;
+  isActive: boolean;
+}
+
+interface DoctorForPicker {
+  userId: string;
+  workingHours: WorkingHour[];
+}
+
+interface TimeSlot {
+  startTime: string;
+  endTime: string;
+}
 
 interface TimeSlotPickerProps {
-  doctor: Doctor;
+  doctor: DoctorForPicker;
   selectedDate: Date | undefined;
   onDateChange: (date: Date | undefined) => void;
   selectedTime: string | undefined;
   onTimeChange: (time: string | undefined) => void;
 }
+
+// ── Helper ────────────────────────────────────────────────────────────────────
+
+function formatTime(time: string): string {
+  const [h, m] = time.split(":").map(Number);
+  const period = h >= 12 ? "PM" : "AM";
+  const hour = h % 12 || 12;
+  return `${hour}:${String(m).padStart(2, "0")} ${period}`;
+}
+
+// ── Component ─────────────────────────────────────────────────────────────────
 
 export function TimeSlotPicker({
   doctor,
@@ -25,78 +56,71 @@ export function TimeSlotPicker({
   selectedTime,
   onTimeChange,
 }: TimeSlotPickerProps) {
-  const today = startOfDay(new Date());
-  const maxDate = addDays(today, 30); // Allow booking up to 30 days ahead
+  const today   = startOfDay(new Date());
+  const maxDate = addDays(today, 30);
 
-  // Get available time slots for the selected date
-  const availableSlots = useMemo(() => {
-    if (!selectedDate) return [];
+  const [slots, setSlots]         = useState<TimeSlot[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [slotsError, setSlotsError] = useState("");
 
-    const dayOfWeek = selectedDate.getDay();
-    const workingHours = doctor.workingHours.find(
-      (wh) => wh.dayOfWeek === dayOfWeek && wh.isActive
-    );
+  // ── Fetch real slots from API when date changes ───────────────────────────
 
-    if (!workingHours) return [];
-
-    const slots: string[] = [];
-    const [startHour, startMinute] = workingHours.startTime.split(":").map(Number);
-    const [endHour, endMinute] = workingHours.endTime.split(":").map(Number);
-
-    let currentHour = startHour;
-    let currentMinute = startMinute;
-
-    while (
-      currentHour < endHour ||
-      (currentHour === endHour && currentMinute < endMinute)
-    ) {
-      const timeString = `${String(currentHour).padStart(2, "0")}:${String(
-        currentMinute
-      ).padStart(2, "0")}`;
-      
-      // Skip past times for today
-      if (isSameDay(selectedDate, today)) {
-        const now = new Date();
-        const slotTime = new Date(selectedDate);
-        slotTime.setHours(currentHour, currentMinute);
-        if (isAfter(slotTime, now)) {
-          slots.push(timeString);
-        }
-      } else {
-        slots.push(timeString);
-      }
-
-      currentMinute += workingHours.slotDuration;
-      if (currentMinute >= 60) {
-        currentHour += Math.floor(currentMinute / 60);
-        currentMinute = currentMinute % 60;
-      }
+  useEffect(() => {
+    if (!selectedDate) {
+      setSlots([]);
+      return;
     }
+  
+    const fetchSlots = async () => {
+      setIsLoading(true);
+      setSlotsError("");
+      setSlots([]);
+  
+      try {
+        const dateStr = format(selectedDate, "yyyy-MM-dd");
+        const data = await apiClient<TimeSlot[]>(
+          `/doctors/${doctor.userId}/slots/${dateStr}`  // ← check this path
+        );
+        setSlots(data);
+      } catch (err) {
+        setSlotsError(
+          err instanceof Error ? err.message : "Failed to load available slots"
+        );
+      } finally {
+        setIsLoading(false);
+      }
+    };
+  
+    fetchSlots();
+  }, [selectedDate, doctor.userId]); // ← remove onTimeChange from deps
 
-    // Simulate some slots being taken (for demo purposes)
-    const takenSlots = new Set(["10:00", "11:30", "14:00", "15:30"]);
-    return slots.filter((slot) => !takenSlots.has(slot));
-  }, [selectedDate, doctor.workingHours, today]);
+  // ── Date availability (based on workingHours) ─────────────────────────────
 
-  // Check if a date is available (has working hours)
-  const isDateAvailable = (date: Date) => {
+  const isDateAvailable = (date: Date): boolean => {
     const dayOfWeek = date.getDay();
-    return doctor.workingHours.some(
+    return (doctor.workingHours ?? []).some(
       (wh) => wh.dayOfWeek === dayOfWeek && wh.isActive
     );
   };
 
-  // Disable dates that are unavailable
-  const disabledDays = (date: Date) => {
-    return (
-      isBefore(date, today) ||
-      isAfter(date, maxDate) ||
-      !isDateAvailable(date)
-    );
-  };
+  const disabledDays = (date: Date): boolean =>
+    isBefore(date, today) ||
+    isAfter(date, maxDate) ||
+    !isDateAvailable(date);
+
+  // ── Slot duration for badge ───────────────────────────────────────────────
+
+  const slotDuration = selectedDate
+    ? (doctor.workingHours ?? []).find(
+        (wh) => wh.dayOfWeek === selectedDate.getDay()
+      )?.slotDurationMins ?? 30
+    : 30;
+
+  // ── Render ────────────────────────────────────────────────────────────────
 
   return (
     <div className="grid gap-6 md:grid-cols-2">
+
       {/* Calendar */}
       <Card>
         <CardHeader className="pb-3">
@@ -113,7 +137,8 @@ export function TimeSlotPicker({
             disabled={disabledDays}
             className="rounded-md border"
             modifiers={{
-              available: (date) => isDateAvailable(date) && !isBefore(date, today),
+              available: (date) =>
+                isDateAvailable(date) && !isBefore(date, today) && !isAfter(date, maxDate),
             }}
             modifiersClassNames={{
               available: "bg-primary/5 font-medium",
@@ -141,7 +166,34 @@ export function TimeSlotPicker({
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {selectedDate ? (
+          {!selectedDate ? (
+            <div className="flex flex-col items-center justify-center py-8 text-center">
+              <CalendarDays className="h-8 w-8 text-muted-foreground/30" />
+              <p className="mt-2 text-sm text-muted-foreground">
+                Please select a date first
+              </p>
+            </div>
+          ) : isLoading ? (
+            <div className="flex items-center justify-center py-8">
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+            </div>
+          ) : slotsError ? (
+            <div className="flex flex-col items-center justify-center py-8 text-center gap-2">
+              <p className="text-sm text-destructive">{slotsError}</p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  // re-trigger by toggling date
+                  const d = selectedDate;
+                  onDateChange(undefined);
+                  setTimeout(() => onDateChange(d), 0);
+                }}
+              >
+                Retry
+              </Button>
+            </div>
+          ) : (
             <>
               <p className="mb-3 text-sm text-muted-foreground">
                 Available slots for{" "}
@@ -149,20 +201,22 @@ export function TimeSlotPicker({
                   {format(selectedDate, "EEEE, MMMM d")}
                 </span>
               </p>
-              {availableSlots.length > 0 ? (
+
+              {slots.length > 0 ? (
                 <div className="grid grid-cols-3 gap-2">
-                  {availableSlots.map((slot) => (
+                  {slots.map((slot) => (
                     <Button
-                      key={slot}
-                      variant={selectedTime === slot ? "default" : "outline"}
+                      key={slot.startTime}
+                      variant={selectedTime === slot.startTime ? "default" : "outline"}
                       size="sm"
-                      onClick={() => onTimeChange(slot)}
+                      onClick={() => onTimeChange(slot.startTime)}
                       className={cn(
                         "h-9",
-                        selectedTime === slot && "ring-2 ring-primary ring-offset-2"
+                        selectedTime === slot.startTime &&
+                          "ring-2 ring-primary ring-offset-2"
                       )}
                     >
-                      {formatTime(slot)}
+                      {formatTime(slot.startTime)}
                     </Button>
                   ))}
                 </div>
@@ -172,19 +226,15 @@ export function TimeSlotPicker({
                   <p className="mt-2 text-sm text-muted-foreground">
                     No available slots for this date
                   </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Try selecting another date
+                  </p>
                 </div>
               )}
             </>
-          ) : (
-            <div className="flex flex-col items-center justify-center py-8 text-center">
-              <CalendarDays className="h-8 w-8 text-muted-foreground/30" />
-              <p className="mt-2 text-sm text-muted-foreground">
-                Please select a date first
-              </p>
-            </div>
           )}
 
-          {selectedDate && selectedTime && (
+          {selectedDate && selectedTime && !isLoading && (
             <div className="mt-4 rounded-lg bg-primary/5 p-3">
               <p className="text-sm font-medium">Selected Appointment</p>
               <p className="text-sm text-muted-foreground">
@@ -192,10 +242,7 @@ export function TimeSlotPicker({
                 {formatTime(selectedTime)}
               </p>
               <Badge className="mt-2" variant="secondary">
-                {doctor.workingHours.find(
-                  (wh) => wh.dayOfWeek === selectedDate.getDay()
-                )?.slotDuration || 30}{" "}
-                min consultation
+                {slotDuration} min consultation
               </Badge>
             </div>
           )}

@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Calendar,
@@ -6,30 +9,111 @@ import {
   Users,
   ChevronRight,
   Search,
+  Loader2,
 } from "lucide-react";
 import { Header } from "@/components/dashboard/header";
 import { StatsCard } from "@/components/dashboard/stats-card";
 import { AppointmentCard } from "@/components/appointments/appointment-card";
-import { DoctorCard } from "@/components/doctors/doctor-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  appointments,
-  doctors,
-  getDoctorById,
-  dashboardStats,
-  currentPatient,
-} from "@/lib/mock-data";
+import { apiClient } from "@/lib/api-client";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+interface AppointmentDoctor {
+  userId: string;
+  name: string;
+  specialization: string;
+  wilaya: string | null;
+  avatarUrl: string | null;
+  ratingAverage: string;
+  totalReviews: number;
+  experienceYears: number;
+}
+
+interface Appointment {
+  id: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  status: string;
+  reason?: string | null;
+  paymentStatus: string;
+  notes?: string | null;
+  cancellationReason?: string | null;
+  doctor: AppointmentDoctor;
+  payment: null | { amount: string; currency: string; status: string };
+}
+
+interface UpcomingResponse {
+  appointments: Appointment[];
+  total: number;
+  totalThisWeek: number;
+}
+
+// ─── Dashboard ────────────────────────────────────────────────────────────────
 
 export default function PatientDashboard() {
-  const stats = dashboardStats.patient;
-  const patientAppointments = appointments.filter(
-    (a) => a.patientId === currentPatient.id
-  );
-  const upcomingAppointments = patientAppointments
-    .filter((a) => a.status === "confirmed" || a.status === "pending")
-    .slice(0, 3);
-  const recommendedDoctors = doctors.slice(0, 2);
+  const [userName, setUserName] = useState("there");
+
+  const [doctorVisits, setDoctorVisits] = useState<number | null>(null);
+  const [completedVisits, setCompletedVisits] = useState<number | null>(null);
+  const [reviewsCount, setReviewsCount] = useState<number | null>(null);
+  const [upcomingThisWeek, setUpcomingThisWeek] = useState<number | null>(null);
+  const [upcomingAppointments, setUpcomingAppointments] = useState<Appointment[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    const stored = localStorage.getItem("user");
+    if (stored) {
+      try {
+        const user = JSON.parse(stored);
+        if (user?.name) setUserName(user.name.split(" ")[0]);
+        else if (user?.email) setUserName(user.email.split("@")[0]);
+      } catch {
+        // ignore
+      }
+    }
+
+    const fetchAll = async () => {
+      setIsLoading(true);
+      try {
+        const [visitsRes, completedRes, reviewsRes, upcomingRaw] =
+          await Promise.all([
+            apiClient<{ count: number }>("/appointments/stats/doctor-visits"),
+            apiClient<{ count: number }>("/appointments/stats/completed"),
+            apiClient<{ count: number }>("/patients/reviews/count"),
+            apiClient<Appointment[] | UpcomingResponse>("/appointments/my/upcoming"),
+          ]);
+
+        setDoctorVisits(visitsRes.count);
+        setCompletedVisits(completedRes.count);
+        setReviewsCount(reviewsRes.count);
+
+        // Handle both array response and wrapped object response
+        const appointments: Appointment[] = Array.isArray(upcomingRaw)
+          ? upcomingRaw
+          : (upcomingRaw as UpcomingResponse).appointments ?? [];
+
+        const thisWeek: number = Array.isArray(upcomingRaw)
+          ? upcomingRaw.filter((a) => {
+              const endOfWeek = new Date();
+              endOfWeek.setDate(endOfWeek.getDate() + 7);
+              return new Date(a.date) <= endOfWeek;
+            }).length
+          : (upcomingRaw as UpcomingResponse).totalThisWeek ?? 0;
+
+        setUpcomingThisWeek(thisWeek);
+        setUpcomingAppointments(appointments.slice(0, 3));
+      } catch (err) {
+        console.error("Dashboard fetch error:", err);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    fetchAll();
+  }, []);
 
   return (
     <>
@@ -41,11 +125,11 @@ export default function PatientDashboard() {
       />
 
       <div className="flex-1 space-y-6 p-4 md:p-6">
-        {/* Welcome Section */}
+        {/* Welcome */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-2xl font-bold tracking-tight">
-              Welcome back, {currentPatient.name.split(" ")[0]}!
+              Welcome back, {userName}!
             </h1>
             <p className="text-muted-foreground">
               Here&apos;s an overview of your health journey
@@ -60,32 +144,37 @@ export default function PatientDashboard() {
         </div>
 
         {/* Stats Grid */}
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <StatsCard
-            title="Upcoming Appointments"
-            value={stats.upcomingAppointments}
-            icon={<Calendar className="h-5 w-5" />}
-            description="This week"
-          />
-          <StatsCard
-            title="Completed Visits"
-            value={stats.completedAppointments}
-            icon={<Clock className="h-5 w-5" />}
-            trend={{ value: 12, isPositive: true }}
-            description="vs last month"
-          />
-          <StatsCard
-            title="Doctors Visited"
-            value={stats.totalDoctorsVisited}
-            icon={<Users className="h-5 w-5" />}
-          />
-          <StatsCard
-            title="Pending Reviews"
-            value={stats.pendingReviews}
-            icon={<Star className="h-5 w-5" />}
-            description="Leave a review"
-          />
-        </div>
+        {isLoading ? (
+          <div className="flex items-center justify-center py-8">
+            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+          </div>
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <StatsCard
+              title="Upcoming Appointments"
+              value={upcomingThisWeek ?? 0}
+              icon={<Calendar className="h-5 w-5" />}
+              description="This week"
+            />
+            <StatsCard
+              title="Completed Visits"
+              value={completedVisits ?? 0}
+              icon={<Clock className="h-5 w-5" />}
+              description="Total completed"
+            />
+            <StatsCard
+              title="Doctors Visited"
+              value={doctorVisits ?? 0}
+              icon={<Users className="h-5 w-5" />}
+            />
+            <StatsCard
+              title="My Reviews"
+              value={reviewsCount ?? 0}
+              icon={<Star className="h-5 w-5" />}
+              description="Reviews written"
+            />
+          </div>
+        )}
 
         {/* Main Content Grid */}
         <div className="grid gap-6 lg:grid-cols-3">
@@ -101,13 +190,18 @@ export default function PatientDashboard() {
               </Button>
             </CardHeader>
             <CardContent className="space-y-3">
-              {upcomingAppointments.length > 0 ? (
+              {isLoading ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                </div>
+              ) : upcomingAppointments.length > 0 ? (
                 upcomingAppointments.map((appointment) => (
                   <AppointmentCard
                     key={appointment.id}
                     appointment={appointment}
-                    doctor={getDoctorById(appointment.doctorId)}
+                    doctor={appointment.doctor}
                     variant="patient"
+                    showActions={false}
                   />
                 ))
               ) : (
@@ -131,7 +225,11 @@ export default function PatientDashboard() {
               <CardTitle className="text-lg">Quick Actions</CardTitle>
             </CardHeader>
             <CardContent className="grid gap-2">
-              <Button variant="outline" className="justify-start h-auto py-3" asChild>
+              <Button
+                variant="outline"
+                className="justify-start h-auto py-3"
+                asChild
+              >
                 <Link href="/patient/doctors">
                   <Search className="mr-3 h-4 w-4 text-primary" />
                   <div className="text-left">
@@ -142,7 +240,11 @@ export default function PatientDashboard() {
                   </div>
                 </Link>
               </Button>
-              <Button variant="outline" className="justify-start h-auto py-3" asChild>
+              <Button
+                variant="outline"
+                className="justify-start h-auto py-3"
+                asChild
+              >
                 <Link href="/patient/appointments">
                   <Calendar className="mr-3 h-4 w-4 text-primary" />
                   <div className="text-left">
@@ -153,7 +255,11 @@ export default function PatientDashboard() {
                   </div>
                 </Link>
               </Button>
-              <Button variant="outline" className="justify-start h-auto py-3" asChild>
+              <Button
+                variant="outline"
+                className="justify-start h-auto py-3"
+                asChild
+              >
                 <Link href="/patient/reviews">
                   <Star className="mr-3 h-4 w-4 text-primary" />
                   <div className="text-left">
@@ -167,24 +273,6 @@ export default function PatientDashboard() {
             </CardContent>
           </Card>
         </div>
-
-        {/* Recommended Doctors */}
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle className="text-lg">Recommended Doctors</CardTitle>
-            <Button variant="ghost" size="sm" asChild>
-              <Link href="/patient/doctors">
-                See all doctors
-                <ChevronRight className="ml-1 h-4 w-4" />
-              </Link>
-            </Button>
-          </CardHeader>
-          <CardContent className="grid gap-4 md:grid-cols-2">
-            {recommendedDoctors.map((doctor) => (
-              <DoctorCard key={doctor.id} doctor={doctor} />
-            ))}
-          </CardContent>
-        </Card>
       </div>
     </>
   );

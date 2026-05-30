@@ -1,55 +1,69 @@
+// components/reviews/review-card.tsx
+"use client";
+
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Card, CardContent } from "@/components/ui/card";
-import { RatingStars } from "./rating-stars";
-import { type Review, type Patient, getPatientById } from "@/lib/mock-data";
-import { formatDistanceToNow } from "date-fns";
+import { Badge } from "@/components/ui/badge";
+import { RatingStars } from "@/components/reviews/rating-stars";
+
+interface Review {
+  id: string;
+  patientId: string;
+  rating: number;
+  text: string | null;
+  isVerified: boolean;
+  createdAt: string;
+  patient?: {
+    userId: string;
+    name: string;
+    avatarUrl: string | null;
+  };
+}
 
 interface ReviewCardProps {
   review: Review;
-  patient?: Patient;
 }
 
-export function ReviewCard({ review, patient }: ReviewCardProps) {
-  const reviewPatient = patient || getPatientById(review.patientId);
-  const displayName = review.isAnonymous
-    ? "Anonymous Patient"
-    : reviewPatient?.name || "Patient";
-  const avatarSeed = review.isAnonymous ? "Anonymous" : reviewPatient?.name;
+export function ReviewCard({ review }: ReviewCardProps) {
+  const patientName = review.patient?.name ?? "Anonymous";
+  const avatarUrl   = review.patient?.avatarUrl ?? undefined;
+  const initials    = patientName
+    .split(" ")
+    .map((n) => n[0])
+    .join("")
+    .slice(0, 2);
 
   return (
-    <Card>
-      <CardContent className="p-4">
-        <div className="flex items-start gap-3">
-          <Avatar className="h-10 w-10">
-            {!review.isAnonymous && reviewPatient?.avatar ? (
-              <AvatarImage src={reviewPatient.avatar} alt={displayName} />
-            ) : null}
-            <AvatarFallback>
-              {review.isAnonymous
-                ? "A"
-                : displayName
-                    .split(" ")
-                    .map((n) => n[0])
-                    .join("")}
-            </AvatarFallback>
+    <div className="rounded-lg border border-border p-4 space-y-3">
+      {/* Header */}
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <Avatar className="h-9 w-9 shrink-0">
+            <AvatarImage src={avatarUrl} />
+            <AvatarFallback>{initials}</AvatarFallback>
           </Avatar>
-
-          <div className="flex-1 space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="font-medium">{displayName}</span>
-                <RatingStars rating={review.rating} size="sm" />
-              </div>
-              <span className="text-xs text-muted-foreground">
-                {formatDistanceToNow(new Date(review.createdAt), {
-                  addSuffix: true,
-                })}
-              </span>
-            </div>
-            <p className="text-sm text-muted-foreground">{review.comment}</p>
+          <div className="min-w-0">
+            <p className="font-medium text-foreground truncate">{patientName}</p>
+            <p className="text-xs text-muted-foreground">
+              {new Date(review.createdAt).toLocaleDateString()}
+            </p>
           </div>
         </div>
-      </CardContent>
-    </Card>
+        <div className="shrink-0">
+          <RatingStars rating={review.rating} size="sm" />
+        </div>
+      </div>
+
+      {/* Text */}
+      {review.text && (
+        <p className="text-sm text-foreground leading-relaxed">{review.text}</p>
+      )}
+
+      {/* Badge */}
+      {review.isVerified && (
+        <Badge variant="secondary" className="text-xs">
+          ✓ Verified Visit
+        </Badge>
+      )}
+    </div>
   );
 }
